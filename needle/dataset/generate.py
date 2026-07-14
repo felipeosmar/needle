@@ -18,7 +18,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from google import genai
+from openai import OpenAI
 from tqdm import tqdm
+from types import SimpleNamespace
 
 POOL_TIME_PRODUCTIVITY = [
     {"name": "set_timer", "description": "Set a timer for the specified duration or end time.", "parameters": {"time_human": {"type": "string", "description": "The duration or target end time in human readable format e.g. '1 hour and 30 minutes', '45 minutes', 'for 1:50pm', 'at 13:30'.", "required": True}}},
@@ -1063,8 +1065,45 @@ OUTPUT FORMAT — return a JSON array, nothing else:
 
 Return ONLY valid JSON. No markdown, no explanation."""
 
-def make_clients():
-    """Create Gemini clients from GEMINI_API_KEY (comma-separated for multiple keys)."""
+class _OpenAICompatClient:
+    """Adapts an OpenAI-compatible chat endpoint to genai.Client's
+    .models.generate_content(model, contents, config).text interface."""
+
+    def __init__(self, base_url, api_key):
+        self._client = OpenAI(base_url=base_url, api_key=api_key)
+        self.models = self
+
+    def generate_content(self, model, contents, config=None):
+        config = config or {}
+        response = self._client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": contents}],
+            temperature=config.get("temperature", 1.0),
+            max_tokens=config.get("max_output_tokens"),
+        )
+        return SimpleNamespace(text=response.choices[0].message.content)
+
+
+def make_clients(backend="gemini", api_base=None):
+    """Create LLM clients for data generation.
+
+    backend="gemini" (default): Gemini clients from GEMINI_API_KEY
+    (comma-separated for multiple keys).
+    backend="openai": a single OpenAI-compatible client, reading its key
+    from TOOLGEN_API_KEY and pointed at api_base.
+    """
+    if backend == "openai":
+        api_key = os.environ.get("TOOLGEN_API_KEY", "")
+        if not api_key:
+            print("Error: TOOLGEN_API_KEY environment variable not set.", file=sys.stderr)
+            print("  export TOOLGEN_API_KEY=<your-key>", file=sys.stderr)
+            sys.exit(1)
+        if not api_base:
+            print("Error: --api-base is required when --backend openai.", file=sys.stderr)
+            sys.exit(1)
+        print(f"Using OpenAI-compatible backend at {api_base}")
+        return [_OpenAICompatClient(api_base, api_key)]
+
     raw = os.environ.get("GEMINI_API_KEY", "")
     keys = [k.strip() for k in raw.split(",") if k.strip()]
     if not keys:
