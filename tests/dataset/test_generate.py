@@ -1,3 +1,4 @@
+import argparse
 import json
 import random
 import sys
@@ -150,3 +151,40 @@ def test_generate_all_forwards_fixed_tools_and_language_override(monkeypatch):
     assert all(c["language"] == "Portuguese" for c in calls)
     assert all(c["fixed_tools"] == fixed for c in calls)
     assert len(result) >= 1
+
+
+def test_main_loads_tools_file_and_forwards_backend_and_language(tmp_path, monkeypatch):
+    fixed = [{"name": "send_key", "description": "d", "parameters": {}}]
+    tools_file = tmp_path / "tv_remote_tools.json"
+    tools_file.write_text(json.dumps(fixed))
+    output_jsonl = tmp_path / "out.jsonl"
+
+    captured = {}
+
+    def _fake_make_clients(backend="gemini", api_base=None):
+        captured["backend"] = backend
+        captured["api_base"] = api_base
+        return ["client"]
+
+    def _fake_generate_all(chunk_size, workers, batch_size, model, client_pool=None,
+                            fixed_tools=None, language_override=None):
+        captured["fixed_tools"] = fixed_tools
+        captured["language_override"] = language_override
+        return [{"query": "q", "tools": "[]", "answers": "[]"}]
+
+    monkeypatch.setattr(generate, "make_clients", _fake_make_clients)
+    monkeypatch.setattr(generate, "generate_all", _fake_generate_all)
+
+    args = argparse.Namespace(
+        num_samples=1, workers=1, batch_size=1, model="diffusion-gemma",
+        dry_run=True, output_jsonl=str(output_jsonl), upload_every=100000,
+        backend="openai", api_base="http://10.1.82.47:8000/v1",
+        tools_file=str(tools_file), language="Portuguese",
+    )
+    generate.main(args)
+
+    assert captured["backend"] == "openai"
+    assert captured["api_base"] == "http://10.1.82.47:8000/v1"
+    assert captured["fixed_tools"] == fixed
+    assert captured["language_override"] == "Portuguese"
+    assert output_jsonl.exists()

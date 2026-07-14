@@ -1889,8 +1889,15 @@ def _merge_and_upload(existing, new_examples):
 
 
 def main(args):
+    fixed_tools = None
+    if getattr(args, "tools_file", None):
+        with open(args.tools_file) as f:
+            fixed_tools = json.load(f)
 
-    client_pool = ClientPool(make_clients())
+    client_pool = ClientPool(make_clients(
+        backend=getattr(args, "backend", "gemini"),
+        api_base=getattr(args, "api_base", None),
+    ))
 
     remaining = args.num_samples
     total_generated = 0
@@ -1908,7 +1915,12 @@ def main(args):
         print(f"Generating chunk: {chunk_size} samples ({total_generated}/{args.num_samples} done)")
         print(f"{'='*50}")
 
-        examples = generate_all(chunk_size, args.workers, args.batch_size, args.model, client_pool=client_pool)
+        examples = generate_all(
+            chunk_size, args.workers, args.batch_size, args.model,
+            client_pool=client_pool,
+            fixed_tools=fixed_tools,
+            language_override=getattr(args, "language", None),
+        )
 
         if not examples:
             print("No examples generated in this chunk, stopping.")
