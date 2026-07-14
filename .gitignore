@@ -90,5 +90,6 @@ wandb/
 .data_cache/
 tokenizer/
 data/
+!needle/data/
 voice_samples/
 needle-ui.*

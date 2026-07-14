@@ -29,5 +29,10 @@ def test_send_key_key_param_lists_enum_values_in_description():
     tools = _load_tools()
     send_key = next(t for t in tools if t["name"] == "send_key")
     key_desc = send_key["parameters"]["key"]["description"]
-    assert "'POWER'" in key_desc
-    assert "'VOLUME_UP'" in key_desc
+    expected_values = [
+        'POWER', 'HOME', 'BACK', 'MENU', 'DPAD_UP', 'DPAD_DOWN', 'DPAD_LEFT', 'DPAD_RIGHT',
+        'DPAD_CENTER', 'VOLUME_UP', 'VOLUME_DOWN', 'MUTE', 'CHANNEL_UP', 'CHANNEL_DOWN',
+        'MEDIA_PLAY_PAUSE', 'MEDIA_PLAY', 'MEDIA_PAUSE', 'MEDIA_NEXT', 'MEDIA_PREVIOUS', 'MEDIA_STOP'
+    ]
+    for value in expected_values:
+        assert f"'{value}'" in key_desc, f"Expected value '{value}' not found in description"
