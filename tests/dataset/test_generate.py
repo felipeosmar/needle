@@ -126,3 +126,27 @@ def test_generate_batch_fixed_tools_never_calls_pick_or_synthesize(monkeypatch):
     assert json.loads(results[0]["tools"]) == fixed
     assert results[0]["synth_tools"] is False
     assert results[0]["call_type"] != "no_tools"
+
+
+def test_generate_all_forwards_fixed_tools_and_language_override(monkeypatch):
+    calls = []
+
+    def _fake_generate_batch(client_pool, batch_size, rng, model, language="English", fixed_tools=None):
+        calls.append({"language": language, "fixed_tools": fixed_tools})
+        return [{
+            "query": f"q{len(calls)}", "tools": "[]", "answers": "[]",
+            "call_type": "single", "num_tools": 0, "language": language,
+        }]
+
+    monkeypatch.setattr(generate, "generate_batch", _fake_generate_batch)
+
+    fixed = [{"name": "send_key", "description": "d", "parameters": {}}]
+    result = generate.generate_all(
+        num_samples=3, workers=2, batch_size=1, model="diffusion-gemma",
+        client_pool=object(), fixed_tools=fixed, language_override="Portuguese",
+    )
+
+    assert calls, "generate_batch should have been invoked"
+    assert all(c["language"] == "Portuguese" for c in calls)
+    assert all(c["fixed_tools"] == fixed for c in calls)
+    assert len(result) >= 1

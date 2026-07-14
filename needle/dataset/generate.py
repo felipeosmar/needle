@@ -1699,7 +1699,8 @@ def generate_batch(client_pool, batch_size, rng, model, language="English", fixe
     return valid
 
 
-def generate_all(num_samples, workers=8, batch_size=25, model=MODEL, client_pool=None):
+def generate_all(num_samples, workers=8, batch_size=25, model=MODEL, client_pool=None,
+                  fixed_tools=None, language_override=None):
     """Generate num_samples examples using parallel Gemini calls."""
     if client_pool is None:
         client_pool = ClientPool(make_clients())
@@ -1719,8 +1720,11 @@ def generate_all(num_samples, workers=8, batch_size=25, model=MODEL, client_pool
         def _submit_one():
             nonlocal submitted
             batch_rng = random.Random(rng.randint(0, 2**32))
-            language = LANGUAGES[submitted % len(LANGUAGES)]
-            f = pool.submit(generate_batch, client_pool, batch_size, batch_rng, model, language=language)
+            language = language_override if language_override else LANGUAGES[submitted % len(LANGUAGES)]
+            f = pool.submit(
+                generate_batch, client_pool, batch_size, batch_rng, model,
+                language=language, fixed_tools=fixed_tools,
+            )
             pending.add(f)
             submitted += 1
 
