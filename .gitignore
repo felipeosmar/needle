@@ -94,3 +94,4 @@ data/
 voice_samples/
 needle-ui.*
 tv_data.jsonl
+finetune_output.log
