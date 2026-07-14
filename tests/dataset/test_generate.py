@@ -1,3 +1,4 @@
+import json
 import random
 import sys
 from types import SimpleNamespace
@@ -66,3 +67,62 @@ def test_openai_compat_client_generate_content_forwards_args(monkeypatch):
     assert call["messages"] == [{"role": "user", "content": "hello prompt"}]
     assert call["temperature"] == 0.7
     assert call["max_tokens"] == 1024
+
+
+def test_resolve_call_type_for_fixed_tools_resamples_away_from_no_tools():
+    rng = random.Random(1)
+    call_type, call_desc = generate._resolve_call_type_for_fixed_tools(rng, "no_tools", "desc")
+    assert call_type != "no_tools"
+    assert call_type in {ct for ct, _ in generate.CALL_TYPES}
+
+
+def test_resolve_call_type_for_fixed_tools_passthrough_otherwise():
+    rng = random.Random(1)
+    call_type, call_desc = generate._resolve_call_type_for_fixed_tools(rng, "single", "exactly 1 tool call")
+    assert call_type == "single"
+    assert call_desc == "exactly 1 tool call"
+
+
+def test_generate_batch_fixed_tools_never_calls_pick_or_synthesize(monkeypatch):
+    def _boom(*a, **kw):
+        raise AssertionError("should not be called when fixed_tools is set")
+
+    monkeypatch.setattr(generate, "_pick_tools", _boom)
+    monkeypatch.setattr(generate, "_synthesize_tools", _boom)
+    monkeypatch.setattr(generate, "_semantic_check", lambda *a, **kw: True)
+
+    fixed = [{
+        "name": "send_key",
+        "description": "Envia uma tecla do controle remoto para a TV.",
+        "parameters": {
+            "tv_name": {"type": "string", "description": "Nome da TV.", "required": True},
+            "key": {"type": "string", "description": "Tecla: 'POWER', 'HOME'.", "required": True},
+        },
+    }]
+    response_text = json.dumps([
+        {"query": "desliga a tv 1", "answers": [
+            {"name":"send_key","arguments":{"tv_name":"TV 1","key":"POWER"}}
+        ]},
+    ])
+
+    class _FakeModels:
+        @staticmethod
+        def generate_content(model, contents, config):
+            return SimpleNamespace(text=response_text)
+
+    class _FakeClient:
+        models = _FakeModels()
+
+    class _FakeClientPool:
+        def get(self):
+            return _FakeClient()
+
+    results = generate.generate_batch(
+        _FakeClientPool(), batch_size=1, rng=random.Random(0),
+        model="diffusion-gemma", fixed_tools=fixed,
+    )
+
+    assert len(results) == 1
+    assert json.loads(results[0]["tools"]) == fixed
+    assert results[0]["synth_tools"] is False
+    assert results[0]["call_type"] != "no_tools"

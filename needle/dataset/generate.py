@@ -1507,35 +1507,48 @@ def _rephrase_tool_descriptions(tools, rng):
     return result
 
 
-def generate_batch(client_pool, batch_size, rng, model, language="English"):
+def _resolve_call_type_for_fixed_tools(rng, call_type, call_desc):
+    """When using a fixed tool set, resample away from 'no_tools' — in
+    production the bridge always presents all 3 TV tools to the model."""
+    if call_type != "no_tools":
+        return call_type, call_desc
+    return rng.choice([ct for ct in CALL_TYPES if ct[0] != "no_tools"])
+
+
+def generate_batch(client_pool, batch_size, rng, model, language="English", fixed_tools=None):
     """Generate one batch of examples. Returns list of dicts."""
     call_type, call_desc = rng.choice(CALL_TYPES)
 
-    # ~15% of batches use synthesized novel tools for generalization
-    # Only for call types that benefit from multiple tools (not few_tools types)
-    use_synth = (
-        call_type not in ("no_tools", "multi_few_tools")
-        and rng.random() < 0.50
-    )
-
-    if use_synth:
-        # Synthesize at least 3 tools so we get variety, up to 8
-        target = max(3, rng.choices(_TOOL_COUNTS, weights=_TOOL_WEIGHTS, k=1)[0])
-        target = min(target, 8)
-        tools = _synthesize_tools(client_pool, rng, model, target)
-        if tools is None:
-            use_synth = False
-            tools = _pick_tools(rng, force_empty=False,
-                                few_tools=(call_type in ("multi_few_tools", "multi_long_values")))
+    if fixed_tools is not None:
+        call_type, call_desc = _resolve_call_type_for_fixed_tools(rng, call_type, call_desc)
+        tools = fixed_tools
+        use_synth = False
     else:
-        tools = _pick_tools(
-            rng,
-            force_empty=(call_type == "no_tools"),
-            few_tools=(call_type in ("multi_few_tools", "multi_long_values")),
+        # ~15% of batches use synthesized novel tools for generalization
+        # Only for call types that benefit from multiple tools (not few_tools types)
+        use_synth = (
+            call_type not in ("no_tools", "multi_few_tools")
+            and rng.random() < 0.50
         )
 
+        if use_synth:
+            # Synthesize at least 3 tools so we get variety, up to 8
+            target = max(3, rng.choices(_TOOL_COUNTS, weights=_TOOL_WEIGHTS, k=1)[0])
+            target = min(target, 8)
+            tools = _synthesize_tools(client_pool, rng, model, target)
+            if tools is None:
+                use_synth = False
+                tools = _pick_tools(rng, force_empty=False,
+                                     few_tools=(call_type in ("multi_few_tools", "multi_long_values")))
+        else:
+            tools = _pick_tools(
+                rng,
+                force_empty=(call_type == "no_tools"),
+                few_tools=(call_type in ("multi_few_tools", "multi_long_values")),
+            )
+
     # Inject overlapping tools ~20% of the time (only for pool tools)
-    if tools and not use_synth and len(tools) >= 2 and rng.random() < 0.20:
+    if fixed_tools is None and tools and not use_synth and len(tools) >= 2 and rng.random() < 0.20:
         pair = rng.choice(_OVERLAP_PAIRS)
         idx = rng.randint(0, len(tools) - 1)
         tools[idx] = pair[0]
@@ -1546,7 +1559,7 @@ def generate_batch(client_pool, batch_size, rng, model, language="English"):
             tools[other] = pair[1]
 
     # Rephrase tool descriptions ~30% of the time for wording diversity
-    if tools and rng.random() < 0.30:
+    if fixed_tools is None and tools and rng.random() < 0.30:
         tools = _rephrase_tool_descriptions(tools, rng)
 
     # Pick a query length bucket for this batch
