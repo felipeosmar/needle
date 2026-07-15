@@ -11,10 +11,21 @@ def _load_tools():
         return json.load(f)
 
 
-def test_tv_remote_tools_has_exactly_three_tools():
+def test_tv_remote_tools_has_expected_tools():
     tools = _load_tools()
     names = {t["name"] for t in tools}
-    assert names == {"send_key", "launch_app", "send_text"}
+    # 3 tools originais (controle remoto) + 4 do navegador (webview_tv_philips)
+    assert names == {
+        "send_key", "launch_app", "send_text",
+        "open_url", "reload_page", "clear_cache", "screenshot",
+    }
+
+
+def test_open_url_requires_url_param():
+    tools = _load_tools()
+    open_url = next(t for t in tools if t["name"] == "open_url")
+    assert open_url["parameters"]["url"]["required"] is True
+    assert open_url["parameters"]["url"]["type"] == "string"
 
 
 def test_every_tool_requires_tv_name():
