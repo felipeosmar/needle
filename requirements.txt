@@ -10,3 +10,4 @@ wandb
 pyyaml
 sentencepiece
 google-genai
+openai

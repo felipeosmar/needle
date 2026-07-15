@@ -18,7 +18,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from google import genai
+from openai import OpenAI
 from tqdm import tqdm
+from types import SimpleNamespace
 
 POOL_TIME_PRODUCTIVITY = [
     {"name": "set_timer", "description": "Set a timer for the specified duration or end time.", "parameters": {"time_human": {"type": "string", "description": "The duration or target end time in human readable format e.g. '1 hour and 30 minutes', '45 minutes', 'for 1:50pm', 'at 13:30'.", "required": True}}},
@@ -1063,8 +1065,45 @@ OUTPUT FORMAT — return a JSON array, nothing else:
 
 Return ONLY valid JSON. No markdown, no explanation."""
 
-def make_clients():
-    """Create Gemini clients from GEMINI_API_KEY (comma-separated for multiple keys)."""
+class _OpenAICompatClient:
+    """Adapts an OpenAI-compatible chat endpoint to genai.Client's
+    .models.generate_content(model, contents, config).text interface."""
+
+    def __init__(self, base_url, api_key):
+        self._client = OpenAI(base_url=base_url, api_key=api_key)
+        self.models = self
+
+    def generate_content(self, model, contents, config=None):
+        config = config or {}
+        response = self._client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": contents}],
+            temperature=config.get("temperature", 1.0),
+            max_tokens=config.get("max_output_tokens"),
+        )
+        return SimpleNamespace(text=response.choices[0].message.content)
+
+
+def make_clients(backend="gemini", api_base=None):
+    """Create LLM clients for data generation.
+
+    backend="gemini" (default): Gemini clients from GEMINI_API_KEY
+    (comma-separated for multiple keys).
+    backend="openai": a single OpenAI-compatible client, reading its key
+    from TOOLGEN_API_KEY and pointed at api_base.
+    """
+    if backend == "openai":
+        api_key = os.environ.get("TOOLGEN_API_KEY", "")
+        if not api_key:
+            print("Error: TOOLGEN_API_KEY environment variable not set.", file=sys.stderr)
+            print("  export TOOLGEN_API_KEY=<your-key>", file=sys.stderr)
+            sys.exit(1)
+        if not api_base:
+            print("Error: --api-base is required when --backend openai.", file=sys.stderr)
+            sys.exit(1)
+        print(f"Using OpenAI-compatible backend at {api_base}")
+        return [_OpenAICompatClient(api_base, api_key)]
+
     raw = os.environ.get("GEMINI_API_KEY", "")
     keys = [k.strip() for k in raw.split(",") if k.strip()]
     if not keys:
@@ -1468,35 +1507,48 @@ def _rephrase_tool_descriptions(tools, rng):
     return result
 
 
-def generate_batch(client_pool, batch_size, rng, model, language="English"):
+def _resolve_call_type_for_fixed_tools(rng, call_type, call_desc):
+    """When using a fixed tool set, resample away from 'no_tools' — in
+    production the bridge always presents all 3 TV tools to the model."""
+    if call_type != "no_tools":
+        return call_type, call_desc
+    return rng.choice([ct for ct in CALL_TYPES if ct[0] != "no_tools"])
+
+
+def generate_batch(client_pool, batch_size, rng, model, language="English", fixed_tools=None):
     """Generate one batch of examples. Returns list of dicts."""
     call_type, call_desc = rng.choice(CALL_TYPES)
 
-    # ~15% of batches use synthesized novel tools for generalization
-    # Only for call types that benefit from multiple tools (not few_tools types)
-    use_synth = (
-        call_type not in ("no_tools", "multi_few_tools")
-        and rng.random() < 0.50
-    )
-
-    if use_synth:
-        # Synthesize at least 3 tools so we get variety, up to 8
-        target = max(3, rng.choices(_TOOL_COUNTS, weights=_TOOL_WEIGHTS, k=1)[0])
-        target = min(target, 8)
-        tools = _synthesize_tools(client_pool, rng, model, target)
-        if tools is None:
-            use_synth = False
-            tools = _pick_tools(rng, force_empty=False,
-                                few_tools=(call_type in ("multi_few_tools", "multi_long_values")))
+    if fixed_tools is not None:
+        call_type, call_desc = _resolve_call_type_for_fixed_tools(rng, call_type, call_desc)
+        tools = fixed_tools
+        use_synth = False
     else:
-        tools = _pick_tools(
-            rng,
-            force_empty=(call_type == "no_tools"),
-            few_tools=(call_type in ("multi_few_tools", "multi_long_values")),
+        # ~15% of batches use synthesized novel tools for generalization
+        # Only for call types that benefit from multiple tools (not few_tools types)
+        use_synth = (
+            call_type not in ("no_tools", "multi_few_tools")
+            and rng.random() < 0.50
         )
 
+        if use_synth:
+            # Synthesize at least 3 tools so we get variety, up to 8
+            target = max(3, rng.choices(_TOOL_COUNTS, weights=_TOOL_WEIGHTS, k=1)[0])
+            target = min(target, 8)
+            tools = _synthesize_tools(client_pool, rng, model, target)
+            if tools is None:
+                use_synth = False
+                tools = _pick_tools(rng, force_empty=False,
+                                     few_tools=(call_type in ("multi_few_tools", "multi_long_values")))
+        else:
+            tools = _pick_tools(
+                rng,
+                force_empty=(call_type == "no_tools"),
+                few_tools=(call_type in ("multi_few_tools", "multi_long_values")),
+            )
+
     # Inject overlapping tools ~20% of the time (only for pool tools)
-    if tools and not use_synth and len(tools) >= 2 and rng.random() < 0.20:
+    if fixed_tools is None and tools and not use_synth and len(tools) >= 2 and rng.random() < 0.20:
         pair = rng.choice(_OVERLAP_PAIRS)
         idx = rng.randint(0, len(tools) - 1)
         tools[idx] = pair[0]
@@ -1507,7 +1559,7 @@ def generate_batch(client_pool, batch_size, rng, model, language="English"):
             tools[other] = pair[1]
 
     # Rephrase tool descriptions ~30% of the time for wording diversity
-    if tools and rng.random() < 0.30:
+    if fixed_tools is None and tools and rng.random() < 0.30:
         tools = _rephrase_tool_descriptions(tools, rng)
 
     # Pick a query length bucket for this batch
@@ -1647,7 +1699,8 @@ def generate_batch(client_pool, batch_size, rng, model, language="English"):
     return valid
 
 
-def generate_all(num_samples, workers=8, batch_size=25, model=MODEL, client_pool=None):
+def generate_all(num_samples, workers=8, batch_size=25, model=MODEL, client_pool=None,
+                  fixed_tools=None, language_override=None):
     """Generate num_samples examples using parallel Gemini calls."""
     if client_pool is None:
         client_pool = ClientPool(make_clients())
@@ -1667,8 +1720,11 @@ def generate_all(num_samples, workers=8, batch_size=25, model=MODEL, client_pool
         def _submit_one():
             nonlocal submitted
             batch_rng = random.Random(rng.randint(0, 2**32))
-            language = LANGUAGES[submitted % len(LANGUAGES)]
-            f = pool.submit(generate_batch, client_pool, batch_size, batch_rng, model, language=language)
+            language = language_override if language_override else LANGUAGES[submitted % len(LANGUAGES)]
+            f = pool.submit(
+                generate_batch, client_pool, batch_size, batch_rng, model,
+                language=language, fixed_tools=fixed_tools,
+            )
             pending.add(f)
             submitted += 1
 
@@ -1833,8 +1889,15 @@ def _merge_and_upload(existing, new_examples):
 
 
 def main(args):
+    fixed_tools = None
+    if getattr(args, "tools_file", None):
+        with open(args.tools_file) as f:
+            fixed_tools = json.load(f)
 
-    client_pool = ClientPool(make_clients())
+    client_pool = ClientPool(make_clients(
+        backend=getattr(args, "backend", "gemini"),
+        api_base=getattr(args, "api_base", None),
+    ))
 
     remaining = args.num_samples
     total_generated = 0
@@ -1852,7 +1915,12 @@ def main(args):
         print(f"Generating chunk: {chunk_size} samples ({total_generated}/{args.num_samples} done)")
         print(f"{'='*50}")
 
-        examples = generate_all(chunk_size, args.workers, args.batch_size, args.model, client_pool=client_pool)
+        examples = generate_all(
+            chunk_size, args.workers, args.batch_size, args.model,
+            client_pool=client_pool,
+            fixed_tools=fixed_tools,
+            language_override=getattr(args, "language", None),
+        )
 
         if not examples:
             print("No examples generated in this chunk, stopping.")
