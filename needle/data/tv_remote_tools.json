@@ -1,0 +1,26 @@
+[
+  {
+    "name": "send_key",
+    "description": "Envia uma tecla do controle remoto para a TV.",
+    "parameters": {
+      "tv_name": {"type": "string", "description": "Nome da TV (ex: 'TV 1', 'TV 2').", "required": true},
+      "key": {"type": "string", "description": "Tecla: 'POWER', 'HOME', 'BACK', 'MENU', 'DPAD_UP', 'DPAD_DOWN', 'DPAD_LEFT', 'DPAD_RIGHT', 'DPAD_CENTER', 'VOLUME_UP', 'VOLUME_DOWN', 'MUTE', 'CHANNEL_UP', 'CHANNEL_DOWN', 'MEDIA_PLAY_PAUSE', 'MEDIA_PLAY', 'MEDIA_PAUSE', 'MEDIA_NEXT', 'MEDIA_PREVIOUS', 'MEDIA_STOP'.", "required": true}
+    }
+  },
+  {
+    "name": "launch_app",
+    "description": "Abre um aplicativo na TV.",
+    "parameters": {
+      "tv_name": {"type": "string", "description": "Nome da TV (ex: 'TV 1', 'TV 2').", "required": true},
+      "app": {"type": "string", "description": "Nome do app (ex: 'Netflix', 'YouTube').", "required": true}
+    }
+  },
+  {
+    "name": "send_text",
+    "description": "Digita um texto na TV (ex: em um campo de busca).",
+    "parameters": {
+      "tv_name": {"type": "string", "description": "Nome da TV (ex: 'TV 1', 'TV 2').", "required": true},
+      "text": {"type": "string", "description": "Texto a digitar.", "required": true}
+    }
+  }
+]

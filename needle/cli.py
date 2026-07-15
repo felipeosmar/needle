@@ -220,6 +220,14 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="Generate only, skip save and upload")
     p.add_argument("--output-jsonl", type=str, default=None, help="Also save raw generations to JSONL")
     p.add_argument("--upload-every", type=int, default=None, help="Merge+upload every N samples")
+    p.add_argument("--backend", type=str, default="gemini", choices=["gemini", "openai"],
+                   help="LLM backend for data generation (default: gemini)")
+    p.add_argument("--api-base", type=str, default=None,
+                   help="Base URL for the OpenAI-compatible endpoint (required when --backend openai)")
+    p.add_argument("--tools-file", type=str, default=None,
+                   help="Path to a JSON file with a fixed tool list to use for every generated example")
+    p.add_argument("--language", type=str, default=None,
+                   help="Force a single language for all generated examples (default: cycle through all supported languages)")
 
     p = sub.add_parser("evaluate", add_help=False)
     p.add_argument("--checkpoint", type=str, required=True)

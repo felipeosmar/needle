@@ -16,6 +16,7 @@ dependencies = [
     "gcsfs",
     "tqdm",
     "google-genai",
+    "openai",
 ]
 
 [project.optional-dependencies]
